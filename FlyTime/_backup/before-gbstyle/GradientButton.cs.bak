@@ -1,0 +1,305 @@
+﻿using System;
+using System.ComponentModel;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+
+namespace FlyTime
+{
+    public class GradientButton : Button
+    {
+        private bool _isHovered = false;
+        private Color _startColor = Color.White;
+        private Color _endColor = Color.White;
+        private Color _middleColor = Color.White;
+        private bool _useThreePoints = false;
+        private LinearGradientMode _direction = LinearGradientMode.Vertical;
+
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Visible)]
+        public int BorderRadius { get; set; } = 30;
+
+        public GradientButton()
+        {
+            FlatStyle = FlatStyle.Flat;
+            FlatAppearance.BorderSize = 0;
+            FlatAppearance.MouseDownBackColor = Color.Transparent;
+            FlatAppearance.MouseOverBackColor = Color.Transparent;
+            Size = new Size(200, 50);
+            Cursor = Cursors.Hand;
+            ForeColor = Color.Black;
+            Font = new Font("Segoe UI", 12F, FontStyle.Bold, GraphicsUnit.Point);
+        }
+
+        protected override bool ShowFocusCues => false;
+
+        public void ApplyBlueStyle()
+        {
+            _startColor = Color.FromArgb(59, 130, 246);
+            _endColor = Color.FromArgb(35, 76, 144);
+            _useThreePoints = false;
+            _direction = LinearGradientMode.Vertical;
+            ForeColor = Color.White;
+            Invalidate();
+        }
+
+        public void ApplyWhiteStyle()
+        {
+            _startColor = Color.FromArgb(255, 255, 255);
+            _middleColor = Color.FromArgb(243, 246, 250);
+            _endColor = Color.FromArgb(228, 236, 245);
+            _useThreePoints = true;
+            _direction = LinearGradientMode.Vertical;
+            ForeColor = Color.FromArgb(35, 76, 144);
+            Invalidate();
+        }
+
+        public void ApplyGrayStyle()
+        {
+            _startColor = Color.FromArgb(235, 238, 242);
+            _middleColor = Color.FromArgb(225, 228, 232);
+            _endColor = Color.FromArgb(215, 218, 222);
+            _useThreePoints = true;
+            _direction = LinearGradientMode.Vertical;
+            ForeColor = Color.FromArgb(140, 150, 165);
+            Invalidate();
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _isHovered = true; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _isHovered = false; Invalidate(); }
+
+        protected override void OnPaint(PaintEventArgs pevent)
+        {
+            if (Width <= 0 || Height <= 0) return;
+            Graphics g = pevent.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            Rectangle rect = new Rectangle(0, 0, Width, Height);
+            using (GraphicsPath path = GetRoundPath(rect, BorderRadius))
+            {
+                try
+                {
+                    this.Region = new Region(path);
+                }
+                catch { }
+
+                g.SetClip(path);
+
+                Point startPoint = new Point(0, 0);
+                Point endPoint = (_direction == LinearGradientMode.Vertical) ? new Point(0, Height) : new Point(Width, 0);
+                Color cStart;
+                Color cEnd;
+
+                using (LinearGradientBrush brush = new LinearGradientBrush(startPoint, endPoint, Color.White, Color.White))
+                {
+                    ColorBlend blend = new ColorBlend();
+                    int hoverShift = _isHovered ? 25 : 0;
+
+                    cStart = Color.FromArgb(Math.Min(_startColor.R + hoverShift, 255), Math.Min(_startColor.G + hoverShift, 255), Math.Min(_startColor.B + hoverShift, 255));
+                    cEnd = Color.FromArgb(Math.Min(_endColor.R + hoverShift, 255), Math.Min(_endColor.G + hoverShift, 255), Math.Min(_endColor.B + hoverShift, 255));
+
+                    if (_useThreePoints)
+                    {
+                        Color cMiddle = Color.FromArgb(Math.Min(_middleColor.R + hoverShift, 255), Math.Min(_middleColor.G + hoverShift, 255), Math.Min(_middleColor.B + hoverShift, 255));
+                        blend.Colors = new Color[] { cStart, cMiddle, cEnd };
+                        blend.Positions = new float[] { 0.0f, 0.5f, 1.0f };
+                    }
+                    else
+                    {
+                        blend.Colors = new Color[] { cStart, cEnd };
+                        blend.Positions = new float[] { 0.0f, 1.0f };
+                    }
+
+                    brush.InterpolationColors = blend;
+                    g.FillPath(brush, path);
+                }
+                g.ResetClip();
+                using (Pen smoothPen = new Pen(cStart, 1.5f))
+                {
+                    g.DrawPath(smoothPen, path);
+                }
+            }
+            Rectangle textRect = new Rectangle(0, 0, Width, Height);
+            using (StringFormat sf = new StringFormat())
+            {
+                sf.Alignment = StringAlignment.Center;
+                sf.LineAlignment = StringAlignment.Center;
+
+                using (SolidBrush textBrush = new SolidBrush(ForeColor))
+                {
+                    g.DrawString(Text, Font, textBrush, textRect, sf);
+                }
+            }
+        }
+
+        public static GraphicsPath GetRoundPath(Rectangle rect, int radius)
+        {
+            GraphicsPath path = new GraphicsPath();
+            float size = radius * 2F;
+
+            if (size > rect.Width) size = rect.Width;
+            if (size > rect.Height) size = rect.Height;
+
+            path.StartFigure();
+            path.AddArc(rect.X, rect.Y, size, size, 180, 90);
+            path.AddArc(rect.Right - size, rect.Y, size, size, 270, 90);
+            path.AddArc(rect.Right - size, rect.Bottom - size, size, size, 0, 90);
+            path.AddArc(rect.X, rect.Bottom - size, size, size, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+        public static void DrawGlassEffect(object sender, PaintEventArgs e, int borderRadius)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            Control control = (Control)sender;
+            Rectangle rect = new Rectangle(0, 0, control.Width, control.Height);
+
+            using (GraphicsPath path = GetRoundPath(rect, borderRadius))
+            {
+                g.SetClip(path);
+                using (SolidBrush glassBrush = new SolidBrush(Color.FromArgb(75, 255, 255, 255)))
+                {
+                    g.FillPath(glassBrush, path);
+                }
+                using (Pen glassBorder = new Pen(Color.FromArgb(120, 255, 255, 255), 1.5f))
+                {
+                    g.ResetClip();
+                    g.DrawPath(glassBorder, path);
+                }
+            }
+        }
+
+        public static void DrawBlueGradientEffect(object sender, PaintEventArgs e, int borderRadius)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            Control control = (Control)sender;
+            Rectangle rect = new Rectangle(0, 0, control.Width, control.Height);
+
+            using (GraphicsPath path = GetRoundPath(rect, borderRadius))
+            {
+                g.SetClip(path);
+                Point startPoint = new Point(0, 0);
+                Point endPoint = new Point(0, control.Height);
+
+                Color startColor = Color.FromArgb(59, 130, 246);
+                Color endColor = Color.FromArgb(35, 76, 144);
+
+                using (LinearGradientBrush brush = new LinearGradientBrush(startPoint, endPoint, startColor, endColor))
+                {
+                    g.FillPath(brush, path);
+                }
+            }
+        }
+
+        public static void DrawWhiteGradientEffect(object sender, PaintEventArgs e, int borderRadius)
+        {
+            Control control = (Control)sender;
+            if (control.Width <= 0 || control.Height <= 0) return;
+
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Rectangle rect = new Rectangle(0, 0, control.Width, control.Height);
+
+            Point startPoint = new Point(0, 0);
+            Point endPoint = new Point(0, control.Height);
+
+            Color wTop = Color.FromArgb(255, 255, 255);
+            Color wMid = Color.FromArgb(243, 246, 250);
+            Color wBot = Color.FromArgb(228, 236, 245);
+
+            using (LinearGradientBrush brush = new LinearGradientBrush(startPoint, endPoint, Color.White, Color.White))
+            {
+                ColorBlend blend = new ColorBlend();
+                blend.Colors = new Color[] { wTop, wMid, wBot };
+                blend.Positions = new float[] { 0.0f, 0.5f, 1.0f };
+                brush.InterpolationColors = blend;
+
+                if (borderRadius <= 0)
+                {
+                    g.FillRectangle(brush, rect);
+                }
+                else
+                {
+                    using (GraphicsPath path = GetRoundPath(rect, borderRadius))
+                    {
+                        g.SetClip(path);
+                        g.FillPath(brush, path);
+                    }
+                }
+            }
+        }
+        public static void DrawDateTimePickerEffect(object sender, PaintEventArgs e, int borderRadius, Color textColor)
+        {
+            if (sender is Guna.UI2.WinForms.Guna2DateTimePicker picker)
+            {
+                Graphics g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+
+                Rectangle rect = new Rectangle(0, 0, picker.Width, picker.Height);
+
+                DrawWhiteGradientEffect(picker, e, borderRadius);
+                using (GraphicsPath path = GetRoundPath(rect, borderRadius))
+                using (Pen borderPen = new Pen(Color.FromArgb(200, 210, 230), 1.5f))
+                {
+                    g.DrawPath(borderPen, path);
+                }
+                string dateText = picker.Value.ToString("dd.MM.yyyy");
+                using (StringFormat sf = new StringFormat())
+                {
+                    sf.Alignment = StringAlignment.Center;
+                    sf.LineAlignment = StringAlignment.Center;
+                    using (SolidBrush brush = new SolidBrush(textColor))
+                    {
+                        g.DrawString(dateText, picker.Font, brush, rect, sf);
+                    }
+                }
+            }
+        }
+        public static void DrawRangeSlider(object sender, PaintEventArgs e, int minVal, int maxVal, int currentMin, int currentMax)
+        {
+            Control control = (Control)sender;
+            Graphics g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+
+            int padding = 15;
+            int trackY = control.Height / 2;
+            int trackWidth = control.Width - (padding * 2);
+
+            float range = maxVal - minVal;
+            int thumb1X = padding + (int)(((currentMin - minVal) / range) * trackWidth);
+            int thumb2X = padding + (int)(((currentMax - minVal) / range) * trackWidth);
+
+            using (Pen bgPen = new Pen(Color.FromArgb(228, 236, 245), 4f))
+            {
+                g.DrawLine(bgPen, padding, trackY, control.Width - padding, trackY);
+            }
+            using (Pen progressPen = new Pen(Color.FromArgb(59, 130, 246), 4f))
+            {
+                g.DrawLine(progressPen, thumb1X, trackY, thumb2X, trackY);
+            }
+            int thumbRadius = 8;
+            using (SolidBrush thumbBrush = new SolidBrush(Color.FromArgb(59, 130, 246)))
+            {
+                g.FillEllipse(thumbBrush, thumb1X - thumbRadius, trackY - thumbRadius, thumbRadius * 2, thumbRadius * 2);
+                g.FillEllipse(thumbBrush, thumb2X - thumbRadius, trackY - thumbRadius, thumbRadius * 2, thumbRadius * 2);
+            }
+
+            using (Font font = new Font("Segoe UI", 9f, FontStyle.Bold))
+            using (SolidBrush textBrush = new SolidBrush(Color.FromArgb(35, 76, 144)))
+            {
+                string minText = $"${currentMin}";
+                SizeF minSize = g.MeasureString(minText, font);
+                float minX = Math.Max(0, Math.Min(thumb1X - minSize.Width / 2, control.Width - minSize.Width));
+                g.DrawString(minText, font, textBrush, minX, trackY - thumbRadius - 20);
+
+                string maxText = $"${currentMax}";
+                SizeF maxSize = g.MeasureString(maxText, font);
+                float maxX = Math.Max(0, Math.Min(thumb2X - maxSize.Width / 2, control.Width - maxSize.Width));
+                g.DrawString(maxText, font, textBrush, maxX, trackY - thumbRadius - 20);
+            }
+        }
+    }
+}

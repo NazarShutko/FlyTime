@@ -1,0 +1,199 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Linq;
+using System.Windows.Forms;
+
+namespace FlyTime
+{
+    // Вікно «Мої бронювання»: статистика, фільтри, список покупок і деталі вибраної.
+    // Розмітка — у HistoryForm.Designer.cs.
+    public partial class HistoryForm : Form
+    {
+        private enum Filter { All, Active, Done, Cancelled }
+
+        private List<BookingRecord> all = new List<BookingRecord>();
+        private Filter filter = Filter.All;
+        private string? selectedCode;
+        private FlyButton[] filterButtons = Array.Empty<FlyButton>();
+
+        public HistoryForm()
+        {
+            InitializeComponent();
+
+            filterButtons = new[] { btnAll, btnActive, btnDone, btnCancelled };
+            btnAll.Click += (s, e) => SetFilter(Filter.All);
+            btnActive.Click += (s, e) => SetFilter(Filter.Active);
+            btnDone.Click += (s, e) => SetFilter(Filter.Done);
+            btnCancelled.Click += (s, e) => SetFilter(Filter.Cancelled);
+            btnClose.Click += (s, e) => Close();
+            btnCancelBooking.Click += (s, e) => CancelSelected();
+
+            // список — лише вертикальна прокрутка
+            flowList.AutoScroll = false;
+            flowList.HorizontalScroll.Maximum = 0;
+            flowList.HorizontalScroll.Enabled = false;
+            flowList.HorizontalScroll.Visible = false;
+            flowList.AutoScroll = true;
+            KeyPreview = true;
+        }
+
+        // Відкрити вікно одразу з вибраним бронюванням.
+        public HistoryForm(string? selectCode) : this()
+        {
+            selectedCode = selectCode;
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            using (GraphicsPath path = GradientButton.GetRoundPath(new Rectangle(0, 0, Width, Height), 30))
+                Region = new Region(path);
+            Reload();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (GraphicsPath p = GradientButton.GetRoundPath(new Rectangle(0, 0, Width - 1, Height - 1), 30))
+            using (Pen pen = new Pen(Color.FromArgb(200, 214, 236), 1.5f))
+                e.Graphics.DrawPath(pen, p);
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.Escape)
+            {
+                Close();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        // дані
+
+        private void Reload()
+        {
+            all = BookingStore.Load();
+
+            int active = all.Count(b => IsActive(b.Status));
+            int spent = all.Where(b => b.Status != BookingStatus.Cancelled).Sum(b => b.Total);
+            lblStats.Text = "Всього " + all.Count + " · Активних " + active + " · Витрачено $" + spent;
+
+            ShowList();
+        }
+
+        private static bool IsActive(BookingStatus s) =>
+            s == BookingStatus.Planned || s == BookingStatus.CheckIn || s == BookingStatus.InFlight;
+
+        private bool Matches(BookingRecord b)
+        {
+            switch (filter)
+            {
+                case Filter.Active: return IsActive(b.Status);
+                case Filter.Done: return b.Status == BookingStatus.Completed;
+                case Filter.Cancelled: return b.Status == BookingStatus.Cancelled;
+                default: return true;
+            }
+        }
+
+        private void SetFilter(Filter f)
+        {
+            filter = f;
+            for (int i = 0; i < filterButtons.Length; i++) filterButtons[i].Selected = i == (int)f;
+            ShowList();
+        }
+
+        private void ShowList()
+        {
+            List<BookingRecord> list = all.Where(Matches).ToList();
+
+            flowList.SuspendLayout();
+            foreach (Control old in flowList.Controls.Cast<Control>().ToList()) old.Dispose();
+
+            int width = flowList.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 8;
+            foreach (BookingRecord b in list)
+            {
+                BookingHistoryItem item = new BookingHistoryItem { Record = b, Width = width };
+                BookingRecord record = b;
+                item.Click += (s, e) => SelectBooking(record);
+                flowList.Controls.Add(item);
+            }
+            flowList.ResumeLayout();
+
+            lblEmpty.Visible = list.Count == 0;
+            lblEmpty.BringToFront();
+
+            // якщо вибране бронювання є у списку — лишаємо його вибраним
+            BookingRecord? sel = list.FirstOrDefault(b => b.Code == selectedCode);
+            if (sel != null) SelectBooking(sel);
+            else ShowDetails(null);
+        }
+
+        private void SelectBooking(BookingRecord b)
+        {
+            selectedCode = b.Code;
+            foreach (BookingHistoryItem item in flowList.Controls.OfType<BookingHistoryItem>())
+                item.Highlighted = item.Record?.Code == b.Code;
+            ShowDetails(b);
+        }
+
+        private void ShowDetails(BookingRecord? b)
+        {
+            bool has = b != null;
+            lblNoSelection.Visible = !has;
+            lblDetBody.Visible = has;
+            lblDetTotal.Visible = has;
+            btnDetStatus.Visible = has;
+            btnCancelBooking.Visible = false;
+
+            if (b == null)
+            {
+                lblDetTitle.Text = "Деталі";
+                return;
+            }
+
+            BookingStatus st = b.Status;
+            Color sc = BookingStatusInfo.Color(st);
+            lblDetTitle.Text = b.ShortCity(b.FromText) + " → " + b.ShortCity(b.ToText);
+            btnDetStatus.Text = BookingStatusInfo.Text(st);
+            btnDetStatus.CustomTop = sc;
+            btnDetStatus.CustomBottom = sc;
+
+            lblDetBody.Text =
+                "Код бронювання:  " + b.Code + "\n" +
+                (b.IsReturn ? "Зворотний рейс (додому)\n" : "") +
+                "Рейс:  " + b.Airline + " " + b.FlightCode + "\n" +
+                "Маршрут:  " + b.FromText + " → " + b.ToText + "\n" +
+                "Дата:  " + b.Departure.ToString("dd.MM.yyyy") + "\n" +
+                "Виліт " + b.Departure.ToString("HH:mm") + "  ·  приліт " + b.Arrival.ToString("HH:mm") +
+                    (b.Arrival.Date > b.Departure.Date ? " (+1)" : "") + "\n" +
+                "Клас:  " + b.ClassName + "\n" +
+                "Місце:  " + b.Seats + "\n" +
+                "Пасажири:  " + b.Passengers + "\n" +
+                "Багаж:  " + b.Baggage + "\n" +
+                (b.Extras.Length > 0 ? "Послуги:  " + b.Extras + "\n" : "") +
+                "Оформлено:  " + b.CreatedAt.ToString("dd.MM.yyyy HH:mm");
+
+            lblDetTotal.Text = "$" + b.Total;
+            lblDetTotal.ForeColor = st == BookingStatus.Cancelled ? sc : Color.FromArgb(37, 99, 235);
+
+            btnCancelBooking.Visible = st == BookingStatus.Planned || st == BookingStatus.CheckIn;
+        }
+
+        private void CancelSelected()
+        {
+            BookingRecord? b = all.FirstOrDefault(x => x.Code == selectedCode);
+            if (b == null) return;
+            if (MessageBox.Show(this, "Скасувати бронювання " + b.Code + "?\n" + b.FromText + " → " + b.ToText + ", " +
+                    b.Departure.ToString("dd.MM.yyyy"), "Мої бронювання",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                return;
+
+            BookingStore.Cancel(b.Code);
+            Reload();
+        }
+    }
+}

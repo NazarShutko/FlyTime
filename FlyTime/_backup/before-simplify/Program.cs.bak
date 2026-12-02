@@ -1,0 +1,15 @@
+namespace FlyTime
+{
+    internal static class Program
+    {
+        // Точка входу в програму.
+        [STAThread]
+        static void Main()
+        {
+            // Налаштування програми (високий DPI, шрифт за замовчуванням тощо),
+            // див. https://aka.ms/applicationconfiguration.
+            ApplicationConfiguration.Initialize();
+            Application.Run(new Form1());
+        }
+    }
+}

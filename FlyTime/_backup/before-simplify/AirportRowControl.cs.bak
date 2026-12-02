@@ -1,0 +1,72 @@
+﻿using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+
+namespace FlyTime
+{
+    // Рядок аеропорту у вікні FormSelectAirport: фото міста, місто, назва аеропорту, код.
+    // Розмітка = у AirportRowControl.Designer.cs.
+    public partial class AirportRowControl : UserControl
+    {
+        private static readonly Color Normal = Color.White;
+        private static readonly Color Hover = Color.FromArgb(234, 242, 255);
+
+        public string CityName { get; private set; } = "";
+        public string AirportName { get; private set; } = "";
+        public string AirportCode { get; private set; } = "";
+        public string RegionName { get; private set; } = "";
+
+        // Потрібен вікну [Design].
+        public AirportRowControl()
+        {
+            InitializeComponent();
+        }
+
+        public AirportRowControl(string city, string airport, string code, string region, Image? cityImage) : this()
+        {
+            CityName = city;
+            AirportName = airport;
+            AirportCode = code;
+            RegionName = region;
+
+            label1.Text = city;
+            label2.Text = airport;
+            label3.Text = code;
+
+            // фото міста: передане, або з папки CityPhotos, або заставка з кодом
+            pictureBox1.Image = cityImage ?? CityPhotos.Get(city + " (" + code + ")");
+
+            Cursor = Cursors.Hand;
+            InitHoverEffects(this);
+        }
+
+        private void InitHoverEffects(Control parent)
+        {
+            foreach (Control ctrl in parent.Controls)
+            {
+                ctrl.Cursor = Cursors.Hand;
+                ctrl.MouseEnter += (s, e) => BackColor = Hover;
+                ctrl.MouseLeave += (s, e) => BackColor = Normal;
+                ctrl.Click += (s, e) => OnClick(e);
+                InitHoverEffects(ctrl);
+            }
+
+            parent.MouseEnter += (s, e) => BackColor = Hover;
+            parent.MouseLeave += (s, e) => BackColor = Normal;
+        }
+
+        // Заокруглені кути рядка і фото.
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            if (Width <= 0 || Height <= 0) return;
+            int r = (int)(14 * DeviceDpi / 120f);
+            using (GraphicsPath p = GradientButton.GetRoundPath(new Rectangle(0, 0, Width, Height), r))
+                Region = new Region(p);
+            if (pictureBox1 != null && pictureBox1.Width > 0)
+                using (GraphicsPath p = GradientButton.GetRoundPath(new Rectangle(0, 0, pictureBox1.Width, pictureBox1.Height), r))
+                    pictureBox1.Region = new Region(p);
+        }
+    }
+}

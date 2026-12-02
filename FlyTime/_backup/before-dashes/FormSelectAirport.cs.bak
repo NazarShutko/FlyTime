@@ -1,0 +1,195 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+using MySql.Data.MySqlClient;
+
+namespace FlyTime
+{
+    // Вікно вибору аеропорту: пошук, регіони зліва, список аеропортів (AirportRowControl) справа.
+    // Розмітка — у FormSelectAirport.Designer.cs.
+    public partial class FormSelectAirport : Form
+    {
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public string ExcludedCity { get; set; } = "";
+
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public string MenuTitle { get; set; } = "";
+
+        public string SelectedCity { get; private set; } = "";
+
+        private string connectionString = "server=localhost;port=3306;username=root;password=;database=flytime_db;charset=utf8mb4;Connection Timeout=3;";
+
+        public FormSelectAirport()
+        {
+            InitializeComponent();
+
+            // список — лише вертикальна прокрутка, рядки на всю ширину
+            flowLayoutPanel2.AutoScroll = false;
+            flowLayoutPanel2.HorizontalScroll.Maximum = 0;
+            flowLayoutPanel2.HorizontalScroll.Enabled = false;
+            flowLayoutPanel2.HorizontalScroll.Visible = false;
+            flowLayoutPanel2.AutoScroll = true;
+            flowLayoutPanel2.SizeChanged += (s, e) => FitRows();
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            Rectangle rect = new Rectangle(0, 0, Width, Height);
+            using (GraphicsPath path = GradientButton.GetRoundPath(rect, 30))
+            {
+                Region = new Region(path);
+            }
+            if (!string.IsNullOrEmpty(MenuTitle))
+            {
+                label1.Text = MenuTitle;
+            }
+
+            LoadAirportsFromDatabase();
+            SetActiveButton(gradientButton1);
+            textBox1.Focus();
+        }
+
+        // Тонка рамка по краю вікна.
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (GraphicsPath p = GradientButton.GetRoundPath(new Rectangle(0, 0, Width - 1, Height - 1), 30))
+            using (Pen pen = new Pen(Color.FromArgb(200, 214, 236), 1.5f))
+                e.Graphics.DrawPath(pen, p);
+        }
+
+        private void LoadAirportsFromDatabase()
+        {
+            flowLayoutPanel2.Controls.Clear();
+            string query = "SELECT city, name, code, region FROM airports";
+
+            try
+            {
+                using (MySqlConnection connection = new MySqlConnection(connectionString))
+                using (MySqlCommand command = new MySqlCommand(query, connection))
+                {
+                    connection.Open();
+                    using (MySqlDataReader reader = command.ExecuteReader())
+                    {
+                        flowLayoutPanel2.SuspendLayout();
+                        while (reader.Read())
+                        {
+                            string city = reader["city"].ToString() ?? "";
+                            if (!string.IsNullOrEmpty(ExcludedCity) && city.Equals(ExcludedCity, StringComparison.OrdinalIgnoreCase))
+                                continue;
+
+                            string name = reader["name"].ToString() ?? "";
+                            string code = reader["code"].ToString() ?? "";
+                            string region = reader["region"].ToString() ?? "";
+
+                            AirportRowControl row = new AirportRowControl(city, name, code, region, null);
+                            flowLayoutPanel2.Controls.Add(row);
+                        }
+                        flowLayoutPanel2.ResumeLayout();
+                    }
+                }
+                InitRowsClickEvents();
+                FitRows();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Помилка підключення до БД: {ex.Message}", "Помилка XAMPP", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        // Рядки на всю ширину списку (без горизонтальної прокрутки).
+        private void FitRows()
+        {
+            int w = flowLayoutPanel2.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 10;
+            if (w < 100) return;
+            flowLayoutPanel2.SuspendLayout();
+            foreach (Control c in flowLayoutPanel2.Controls)
+                if (c is AirportRowControl row) row.Width = w;
+            flowLayoutPanel2.ResumeLayout();
+        }
+
+        private void InitRowsClickEvents()
+        {
+            foreach (Control control in flowLayoutPanel2.Controls)
+            {
+                if (control is AirportRowControl row)
+                {
+                    row.Click += (s, ev) =>
+                    {
+                        SelectedCity = row.CityName;
+                        DialogResult = DialogResult.OK;
+                        Close();
+                    };
+                }
+            }
+        }
+
+        private void button1_Click(object? sender, EventArgs e)
+        {
+            Close();
+        }
+
+        private void textBox1_TextChanged(object? sender, EventArgs e)
+        {
+            string searchText = textBox1.Text.Trim().ToLower();
+            flowLayoutPanel2.SuspendLayout();
+            foreach (Control control in flowLayoutPanel2.Controls)
+            {
+                if (control is AirportRowControl row)
+                {
+                    if (string.IsNullOrEmpty(searchText))
+                    {
+                        row.Visible = true;
+                    }
+                    else
+                    {
+                        bool matchesCity = row.CityName.ToLower().Contains(searchText);
+                        bool matchesAirport = row.AirportName.ToLower().Contains(searchText);
+                        bool matchesCode = row.AirportCode.ToLower().Contains(searchText);
+                        row.Visible = matchesCity || matchesAirport || matchesCode;
+                    }
+                }
+            }
+            flowLayoutPanel2.ResumeLayout();
+        }
+
+        private void FilterAirportsByRegion(string regionName)
+        {
+            textBox1.Text = string.Empty;
+
+            flowLayoutPanel2.SuspendLayout();
+            foreach (Control control in flowLayoutPanel2.Controls)
+            {
+                if (control is AirportRowControl row)
+                    row.Visible = regionName == "Всі" || row.RegionName == regionName;
+            }
+            flowLayoutPanel2.ResumeLayout();
+        }
+
+        private void gradientButton1_Click(object? sender, EventArgs e) { SetActiveButton(gradientButton1); FilterAirportsByRegion("Всі"); }
+        private void gradientButton2_Click(object? sender, EventArgs e) { SetActiveButton(gradientButton2); FilterAirportsByRegion("Україна"); }
+        private void gradientButton3_Click(object? sender, EventArgs e) { SetActiveButton(gradientButton3); FilterAirportsByRegion("Європа"); }
+        private void gradientButton4_Click(object? sender, EventArgs e) { SetActiveButton(gradientButton4); FilterAirportsByRegion("Азія"); }
+        private void gradientButton5_Click(object? sender, EventArgs e) { SetActiveButton(gradientButton5); FilterAirportsByRegion("Північна Америка"); }
+        private void gradientButton6_Click(object? sender, EventArgs e) { SetActiveButton(gradientButton6); FilterAirportsByRegion("Південна Америка"); }
+        private void gradientButton7_Click(object? sender, EventArgs e) { SetActiveButton(gradientButton7); FilterAirportsByRegion("Африка"); }
+        private void gradientButton8_Click(object? sender, EventArgs e) { SetActiveButton(gradientButton8); FilterAirportsByRegion("Близький Схід"); }
+
+        // Підсвічує вибраний регіон синім.
+        private void SetActiveButton(FlyButton activeButton)
+        {
+            var regionButtons = new List<FlyButton>
+            {
+                gradientButton1, gradientButton2, gradientButton3, gradientButton4,
+                gradientButton5, gradientButton6, gradientButton7, gradientButton8,
+            };
+
+            foreach (FlyButton btn in regionButtons)
+                btn.Selected = btn == activeButton;
+        }
+    }
+}

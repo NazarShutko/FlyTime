@@ -1,0 +1,624 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Windows.Forms;
+
+namespace FlyTime
+{
+    public partial class Search : Form
+    {
+        // ползунок ціни
+        private const int PriceLow = 180;
+        private const int PriceHigh = 1500;
+        private const int SliderPadding = 15;
+        private const int ThumbGrab = 20;
+        private const int MinPriceGap = 20;
+
+        private int minPrice = PriceLow;
+        private int maxPrice = PriceHigh;
+        private bool isDraggingMin;
+        private bool isDraggingMax;
+
+        // дані пошуку з Form1
+        private readonly string fromText;
+        private readonly string toText;
+        private readonly string fromCode;
+        private readonly string toCode;
+
+        // елементи, які створюються кодом
+        private Label lblFound;
+        private ComboBox cmbSort;
+        private Panel flightsHost;
+        private readonly List<AirlineRow> airlineRows = new List<AirlineRow>();
+
+        private class AirlineRow
+        {
+            public string Name;
+            public CheckBox Box;
+            public Label Count;
+        }
+
+        // усі знайдені рейси тестові
+        private readonly List<Flight> allFlights = new List<Flight>
+        {
+            new Flight("Emirates",         "EK 215", 0, 10, 20, 290, 420),
+            new Flight("Qatar Airways",    "QR 230", 0, 13, 45, 320, 445),
+            new Flight("Turkish Airlines", "TK 760", 0,  8, 15, 330, 460),
+            new Flight("Lufthansa",        "LH 576", 0, 16, 30, 370, 520),
+            new Flight("Emirates",         "EK 217", 0, 21,  5, 300, 560),
+            new Flight("Qatar Airways",    "QR 232", 0, 23, 50, 335, 580),
+            new Flight("Turkish Airlines", "TK 762", 1,  6, 30, 460, 380),
+            new Flight("Lufthansa",        "LH 580", 1, 11, 10, 570, 390),
+            new Flight("Turkish Airlines", "TK 764", 1, 19, 40, 495, 410),
+            new Flight("Turkish Airlines", "TK 766", 1,  9,  5, 530, 430),
+            new Flight("Emirates",         "EK 219", 2,  5, 55, 680, 350),
+            new Flight("Qatar Airways",    "QR 234", 2, 14, 20, 765, 365),
+            new Flight("Lufthansa",        "LH 582", 2, 22, 30, 845, 340),
+        };
+
+        private enum FilterGroup { None, Stops, Time, Airline }
+
+        public Search(string from, string to, string date)
+        {
+            InitializeComponent();
+
+            fromText = from ?? "";
+            toText = to ?? "";
+            fromCode = CodeOf(fromText, "KBP");
+            toCode = CodeOf(toText, "DXB");
+
+            SetStyle(ControlStyles.SupportsTransparentBackColor, true);
+
+            panel1.Paint += (s, pe) => GradientButton.DrawWhiteGradientEffect(panel1, pe, 15);
+            panel2.Paint += (s, pe) => GradientButton.DrawWhiteGradientEffect(panel2, pe, 15);
+            panel3.Paint += (s, pe) => GradientButton.DrawWhiteGradientEffect(panel3, pe, 15);
+
+            priceSliderPanel.BackColor = Color.Transparent;
+            priceSliderPanel.Paint += (s, pe) =>
+                GradientButton.DrawRangeSlider(priceSliderPanel, pe, PriceLow, PriceHigh, minPrice, maxPrice);
+            priceSliderPanel.MouseDown += PriceSliderPanel_MouseDown;
+            priceSliderPanel.MouseMove += PriceSliderPanel_MouseMove;
+            priceSliderPanel.MouseUp += PriceSliderPanel_MouseUp;
+
+            BuildFlightList();
+            BuildAirlineFilters();
+            SetupSidePanel(date);
+
+            foreach (CheckBox box in new[] { checkBox1, checkBox2, checkBox3, checkBox4, checkBox5, checkBox6 })
+            {
+                box.Checked = false;
+                box.CheckedChanged += FilterChanged;
+            }
+
+            RefreshAll();
+        }
+
+        private void BuildFlightList()
+        {
+            lblFound = new Label
+            {
+                AutoSize = true,
+                BackColor = Color.Transparent,
+                ForeColor = Color.FromArgb(30, 41, 59),
+                Font = new Font("Segoe UI", 13f, FontStyle.Bold),
+                Location = new Point(16, 14)
+            };
+
+            cmbSort = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Width = 190,
+                Anchor = AnchorStyles.Top | AnchorStyles.Right
+            };
+            cmbSort.Location = new Point(panel2.Width - cmbSort.Width - 16, 14);
+            cmbSort.Items.AddRange(new object[]
+            {
+                "За ціною (від дешевих)", "За ціною (від дорогих)", "За часом вильоту", "За тривалістю"
+            });
+            cmbSort.SelectedIndex = 0;
+            cmbSort.SelectedIndexChanged += FilterChanged;
+
+            flightsHost = new Panel
+            {
+                BackColor = Color.Transparent,
+                AutoScroll = true,
+                Location = new Point(8, 52),
+                Size = new Size(panel2.Width - 16, panel2.Height - 60),
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
+            };
+            flightsHost.SizeChanged += (s, e) => ResizeCards();
+
+            panel2.Controls.Add(lblFound);
+            panel2.Controls.Add(cmbSort);
+            panel2.Controls.Add(flightsHost);
+        }
+
+        private void BuildAirlineFilters()
+        {
+            Control host = checkBox7.Parent ?? panel1;
+            const int step = 25;
+            int y = checkBox7.Top;
+
+            foreach (string name in allFlights.Select(f => f.Airline).Distinct())
+            {
+                CheckBox box = new CheckBox
+                {
+                    Text = name,
+                    AutoSize = true,
+                    BackColor = Color.Transparent,
+                    ForeColor = checkBox7.ForeColor,
+                    Font = checkBox7.Font,
+                    Left = checkBox7.Left,
+                    Top = y
+                };
+                Label count = new Label
+                {
+                    AutoSize = true,
+                    BackColor = Color.Transparent,
+                    ForeColor = label12.ForeColor,
+                    Font = label12.Font
+                };
+                host.Controls.Add(box);
+                host.Controls.Add(count);
+                box.CheckedChanged += FilterChanged;
+                airlineRows.Add(new AirlineRow { Name = name, Box = box, Count = count });
+                y += step;
+            }
+
+            checkBox7.Visible = false;
+            label12.Visible = false;
+        }
+
+        private void SetupSidePanel(string date)
+        {
+            label13.Text = fromText + " →";
+            label14.Text = toText;
+
+            DateTime parsed;
+            CultureInfo uk = new CultureInfo("uk-UA");
+            label15.Text = DateTime.TryParse(date, uk, DateTimeStyles.None, out parsed)
+                ? parsed.ToString("d MMMM yyyy", uk)
+                : (date ?? "");
+            label16.Text = "1 дорослий, економклас";
+
+            foreach (Label l in new[] { label13, label14, label15, label16 })
+                l.BackColor = Color.Transparent;
+
+            gradientButton1.ApplyWhiteStyle();
+            gradientButton1.Click += (s, e) =>
+            {
+                cmbSort.SelectedIndex = 0;
+                flightsHost.AutoScrollPosition = new Point(0, 0);
+            };
+
+            // фото міста правої панелі
+            PictureBox pic = panel3.Controls.OfType<PictureBox>().FirstOrDefault();
+            string file = Path.Combine(Application.StartupPath, "dubai.jpg");
+            if (pic != null && File.Exists(file))
+            {
+                pic.SizeMode = PictureBoxSizeMode.Zoom;
+                pic.Image = Image.FromFile(file);
+            }
+        }
+
+        private void FilterChanged(object sender, EventArgs e)
+        {
+            RefreshAll();
+        }
+
+        private void RefreshAll()
+        {
+            UpdateFilterCounts();
+            DisplayFilteredFlights();
+        }
+
+
+        private bool StopsOk(Flight f)
+        {
+            if (!checkBox1.Checked && !checkBox2.Checked && !checkBox3.Checked) return true;
+            return (f.Stops == 0 && checkBox1.Checked) ||
+                   (f.Stops == 1 && checkBox2.Checked) ||
+                   (f.Stops >= 2 && checkBox3.Checked);
+        }
+
+        private bool TimeOk(Flight f)
+        {
+            if (!checkBox4.Checked && !checkBox5.Checked && !checkBox6.Checked) return true;
+            int h = f.DepartureTime.Hour;
+            return (checkBox4.Checked && h >= 6 && h < 12) ||
+                   (checkBox5.Checked && h >= 12 && h < 18) ||
+                   (checkBox6.Checked && h >= 18);
+        }
+
+        private bool AirlineOk(Flight f)
+        {
+            if (!airlineRows.Any(r => r.Box.Checked)) return true;
+            return airlineRows.Any(r => r.Box.Checked && r.Name == f.Airline);
+        }
+
+        private bool Matches(Flight f, FilterGroup skip = FilterGroup.None)
+        {
+            if (f.Price < minPrice || f.Price > maxPrice) return false;
+            if (skip != FilterGroup.Stops && !StopsOk(f)) return false;
+            if (skip != FilterGroup.Time && !TimeOk(f)) return false;
+            if (skip != FilterGroup.Airline && !AirlineOk(f)) return false;
+            return true;
+        }
+
+        private IEnumerable<Flight> Sorted(IEnumerable<Flight> list)
+        {
+            switch (cmbSort.SelectedIndex)
+            {
+                case 1: return list.OrderByDescending(f => f.Price);
+                case 2: return list.OrderBy(f => f.DepartureTime);
+                case 3: return list.OrderBy(f => f.DurationMinutes);
+                default: return list.OrderBy(f => f.Price);
+            }
+        }
+
+        // лічильники біля галочок
+
+        private void UpdateFilterCounts()
+        {
+            // у кожній групі рахуємо рейси, що проходять решту фільтрів:
+            // цифра показує, скільки рейсів буде, якщо поставити цю галочку
+            var byStops = allFlights.Where(f => Matches(f, FilterGroup.Stops)).ToList();
+            var byTime = allFlights.Where(f => Matches(f, FilterGroup.Time)).ToList();
+            var byAirline = allFlights.Where(f => Matches(f, FilterGroup.Airline)).ToList();
+
+            SetCount(checkBox1, label6, byStops.Count(f => f.Stops == 0));
+            SetCount(checkBox2, label7, byStops.Count(f => f.Stops == 1));
+            SetCount(checkBox3, label8, byStops.Count(f => f.Stops >= 2));
+
+            SetCount(checkBox4, label11, byTime.Count(f => f.DepartureTime.Hour >= 6 && f.DepartureTime.Hour < 12));
+            SetCount(checkBox5, label10, byTime.Count(f => f.DepartureTime.Hour >= 12 && f.DepartureTime.Hour < 18));
+            SetCount(checkBox6, label9, byTime.Count(f => f.DepartureTime.Hour >= 18));
+
+            foreach (AirlineRow row in airlineRows)
+            {
+                string name = row.Name;
+                SetCount(row.Box, row.Count, byAirline.Count(f => f.Airline == name));
+            }
+        }
+
+        private static void SetCount(CheckBox box, Label lbl, int count)
+        {
+            lbl.AutoSize = true;
+            lbl.BackColor = Color.Transparent;
+            lbl.Text = "(" + count + ")";
+            lbl.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+
+            Control host = lbl.Parent ?? box.Parent;
+            if (host != null)
+                lbl.Left = host.ClientSize.Width - lbl.Width - 20;
+            lbl.Top = box.Top + (box.Height - lbl.Height) / 2;
+
+            box.Enabled = count > 0 || box.Checked;
+        }
+
+        // список рейсів
+
+        private int CardWidth()
+        {
+            return Math.Max(400, flightsHost.Width - SystemInformation.VerticalScrollBarWidth - 10);
+        }
+
+        private void ResizeCards()
+        {
+            int w = CardWidth();
+            foreach (FlightCard card in flightsHost.Controls.OfType<FlightCard>())
+                card.Width = w;
+        }
+
+        private void DisplayFilteredFlights()
+        {
+            List<Flight> shown = Sorted(allFlights.Where(f => Matches(f))).ToList();
+
+            lblFound.Text = "Знайдено " + shown.Count + " " + Plural(shown.Count, "рейс", "рейси", "рейсів");
+
+            flightsHost.SuspendLayout();
+            foreach (Control old in flightsHost.Controls.Cast<Control>().ToList())
+            {
+                flightsHost.Controls.Remove(old);
+                old.Dispose();
+            }
+
+            if (shown.Count == 0)
+            {
+                flightsHost.Controls.Add(new Label
+                {
+                    Text = "Рейсів за вибраними фільтрами не знайдено",
+                    AutoSize = false,
+                    TextAlign = ContentAlignment.MiddleCenter,
+                    ForeColor = Color.Gray,
+                    BackColor = Color.Transparent,
+                    Left = 4,
+                    Top = 30,
+                    Width = CardWidth(),
+                    Height = 40
+                });
+            }
+
+            int y = 4;
+            foreach (Flight flight in shown)
+            {
+                FlightCard card = new FlightCard(flight, fromCode, toCode);
+                card.Width = CardWidth();
+                card.Location = new Point(4, y);
+                card.Choose += (s, e) => OnFlightChosen(flight);
+                flightsHost.Controls.Add(card);
+                y += card.Height + 8;
+            }
+            flightsHost.ResumeLayout();
+
+            // найкраща ціна серед показаних (або серед усіх, якщо нічого не знайдено)
+            int best = shown.Count > 0 ? shown.Min(f => f.Price) : allFlights.Min(f => f.Price);
+            gradientButton1.Text = "Найкраща ціна\nвід $" + best;
+        }
+
+        private void OnFlightChosen(Flight flight)
+        {
+            // сюди підключається перехід до бронювання вибраного рейсу
+            MessageBox.Show(
+                flight.Airline + " " + flight.Code + "\n" +
+                fromCode + " " + flight.DepartureTime.ToString("HH:mm") + " → " +
+                toCode + " " + flight.ArrivalTime.ToString("HH:mm") + "\n$" + flight.Price,
+                "Обрано рейс", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        // допоміжні
+
+        private static string Plural(int n, string one, string few, string many)
+        {
+            int n100 = n % 100, n10 = n % 10;
+            if (n100 >= 11 && n100 <= 14) return many;
+            if (n10 == 1) return one;
+            if (n10 >= 2 && n10 <= 4) return few;
+            return many;
+        }
+
+        private static string CodeOf(string text, string fallback)
+        {
+            Match m = Regex.Match(text ?? "", @"\(([A-Za-z]{3})\)");
+            return m.Success ? m.Groups[1].Value.ToUpperInvariant() : fallback;
+        }
+
+        // ползунок ціни
+
+        private int ThumbX(int price)
+        {
+            int trackWidth = priceSliderPanel.Width - SliderPadding * 2;
+            return SliderPadding + (int)((price - PriceLow) / (float)(PriceHigh - PriceLow) * trackWidth);
+        }
+
+        private int PriceFromX(int x)
+        {
+            int trackWidth = priceSliderPanel.Width - SliderPadding * 2;
+            x = Math.Max(SliderPadding, Math.Min(x, priceSliderPanel.Width - SliderPadding));
+            return PriceLow + (int)Math.Round((x - SliderPadding) / (float)trackWidth * (PriceHigh - PriceLow));
+        }
+
+        private void PriceSliderPanel_MouseDown(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+
+            int distMin = Math.Abs(e.X - ThumbX(minPrice));
+            int distMax = Math.Abs(e.X - ThumbX(maxPrice));
+            if (Math.Min(distMin, distMax) > ThumbGrab) return;
+
+            if (distMin < distMax || (distMin == distMax && e.X < ThumbX(minPrice)))
+                isDraggingMin = true;
+            else
+                isDraggingMax = true;
+        }
+
+        private void PriceSliderPanel_MouseMove(object sender, MouseEventArgs e)
+        {
+            if (!isDraggingMin && !isDraggingMax) return;
+            if (priceSliderPanel.Width - SliderPadding * 2 <= 0) return;
+
+            int value = PriceFromX(e.X);
+
+            if (isDraggingMin)
+                minPrice = Math.Max(PriceLow, Math.Min(value, maxPrice - MinPriceGap));
+            else
+                maxPrice = Math.Min(PriceHigh, Math.Max(value, minPrice + MinPriceGap));
+
+            priceSliderPanel.Invalidate();
+        }
+
+        private void PriceSliderPanel_MouseUp(object sender, MouseEventArgs e)
+        {
+            bool wasDragging = isDraggingMin || isDraggingMax;
+            isDraggingMin = false;
+            isDraggingMax = false;
+            if (wasDragging) RefreshAll();
+        }
+        private void Search_Load(object sender, EventArgs e)
+        {
+        }
+    }
+    public class Flight
+    {
+        public string Airline { get; }
+        public string Code { get; }
+        public int Stops { get; }
+        public DateTime DepartureTime { get; }
+        public int DurationMinutes { get; }
+        public int Price { get; }
+
+        public DateTime ArrivalTime { get { return DepartureTime.AddMinutes(DurationMinutes); } }
+        public int DaysAfter { get { return (ArrivalTime.Date - DepartureTime.Date).Days; } }
+
+        public Flight(string airline, string code, int stops, int hour, int minute, int durationMinutes, int price)
+        {
+            Airline = airline;
+            Code = code;
+            Stops = stops;
+            DepartureTime = DateTime.Today.AddHours(hour).AddMinutes(minute);
+            DurationMinutes = durationMinutes;
+            Price = price;
+        }
+    }
+
+    public class FlightCard : Control
+    {
+        public static readonly Dictionary<string, Image> Logos = new Dictionary<string, Image>();
+
+        private static readonly Font FontTime = new Font("Segoe UI", 13f, FontStyle.Bold);
+        private static readonly Font FontPrice = new Font("Segoe UI", 12f, FontStyle.Bold);
+        private static readonly Font FontLogo = new Font("Segoe UI", 9f, FontStyle.Bold);
+        private static readonly Font FontSmall = new Font("Segoe UI", 8f);
+        private static readonly Font FontTiny = new Font("Segoe UI", 7.5f);
+
+        private static readonly Color Dark = Color.FromArgb(30, 41, 59);
+        private static readonly Color Gray = Color.FromArgb(120, 130, 150);
+        private static readonly Color Line = Color.FromArgb(150, 160, 180);
+
+        private readonly Flight flight;
+        private readonly string fromCode;
+        private readonly string toCode;
+        private readonly GradientButton btn;
+
+        public event EventHandler Choose;
+
+        public FlightCard(Flight flight, string fromCode, string toCode)
+        {
+            this.flight = flight;
+            this.fromCode = fromCode;
+            this.toCode = toCode;
+
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
+                     ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
+            Height = 66;
+
+            btn = new GradientButton
+            {
+                Text = "Обрати",
+                BorderRadius = 12,
+                Size = new Size(62, 30),
+                Font = new Font("Segoe UI", 9f, FontStyle.Bold)
+            };
+            btn.ApplyBlueStyle();
+            btn.Click += (s, e) => { if (Choose != null) Choose(this, EventArgs.Empty); };
+            Controls.Add(btn);
+            PlaceButton();
+        }
+
+        private void PlaceButton()
+        {
+            if (btn == null) return;
+            btn.Location = new Point(Width - 12 - btn.Width, (Height - btn.Height) / 2);
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            PlaceButton();
+        }
+
+        private static string DurationText(int minutes)
+        {
+            int h = minutes / 60, m = minutes % 60;
+            return m == 0 ? h + " год" : h + " год " + m + " хв";
+        }
+
+        private static Color AirlineColor(string name)
+        {
+            string n = (name ?? "").ToLowerInvariant();
+            if (n.Contains("emirates")) return Color.FromArgb(200, 16, 46);
+            if (n.Contains("qatar")) return Color.FromArgb(92, 6, 56);
+            if (n.Contains("turkish")) return Color.FromArgb(200, 16, 46);
+            if (n.Contains("lufthansa")) return Color.FromArgb(5, 22, 89);
+            return Color.FromArgb(35, 76, 144);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+            // фон картки
+            Rectangle rect = new Rectangle(0, 0, Width - 1, Height - 1);
+            using (GraphicsPath path = GradientButton.GetRoundPath(rect, 12))
+            using (SolidBrush white = new SolidBrush(Color.White))
+            using (Pen border = new Pen(Color.FromArgb(218, 226, 237), 1.5f))
+            {
+                g.FillPath(white, path);
+                g.DrawPath(border, path);
+            }
+
+            // позиції рахуємо від правого краю, середина лінії маршруту розтягується
+            int priceX = btn.Left - 68;
+            int sepX = priceX - 8;
+            int arrX = sepX - 8 - 48;
+            int depX = 88;
+            int midX0 = depX + 48 + 4;
+            int midX1 = arrX - 4;
+
+            using (StringFormat center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter })
+            using (StringFormat left = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center })
+            using (SolidBrush dark = new SolidBrush(Dark))
+            using (SolidBrush gray = new SolidBrush(Gray))
+            {
+                // логотип або назва авіакомпанії і код рейсу
+                Rectangle logoRect = new Rectangle(10, 6, 74, 32);
+                Image logo;
+                if (Logos.TryGetValue(flight.Airline, out logo) && logo != null)
+                {
+                    float k = Math.Min(logoRect.Width / (float)logo.Width, logoRect.Height / (float)logo.Height);
+                    int lw = (int)(logo.Width * k), lh = (int)(logo.Height * k);
+                    g.DrawImage(logo, logoRect.X + (logoRect.Width - lw) / 2, logoRect.Y + (logoRect.Height - lh) / 2, lw, lh);
+                }
+                else
+                {
+                    using (SolidBrush brand = new SolidBrush(AirlineColor(flight.Airline)))
+                        g.DrawString(flight.Airline, FontLogo, brand, logoRect, center);
+                }
+                g.DrawString(flight.Code, FontSmall, gray, new Rectangle(10, 40, 74, 18), center);
+
+                // вильот
+                g.DrawString(flight.DepartureTime.ToString("HH:mm"), FontTime, dark, new Rectangle(depX, 8, 56, 26), left);
+                g.DrawString(fromCode, FontSmall, gray, new Rectangle(depX, 34, 56, 16), left);
+
+                // прильот
+                g.DrawString(flight.ArrivalTime.ToString("HH:mm"), FontTime, dark, new Rectangle(arrX, 8, 56, 26), left);
+                g.DrawString(toCode, FontSmall, gray, new Rectangle(arrX, 34, 56, 16), left);
+                if (flight.DaysAfter > 0)
+                    g.DrawString("+" + flight.DaysAfter + " день", FontTiny, gray, new Rectangle(arrX, 48, 56, 14), left);
+
+                // середина: час у дорозі, стрілка, тип рейсу
+                int midW = midX1 - midX0;
+                if (midW > 20)
+                {
+                    g.DrawString(DurationText(flight.DurationMinutes), FontTiny, gray, new Rectangle(midX0, 12, midW, 14), center);
+                    int ly = 32;
+                    using (Pen pen = new Pen(Line, 1f))
+                    {
+                        g.DrawLine(pen, midX0 + 2, ly, midX1 - 2, ly);
+                        g.DrawLine(pen, midX1 - 2, ly, midX1 - 7, ly - 3);
+                        g.DrawLine(pen, midX1 - 2, ly, midX1 - 7, ly + 3);
+                    }
+                    string stops = flight.Stops == 0 ? "Прямий" : flight.Stops == 1 ? "1 пересадка" : flight.Stops + " пересадки";
+                    g.DrawString(stops, FontTiny, gray, new Rectangle(midX0, 36, midW, 14), center);
+                }
+
+                // роздільник, ціна і клас
+                using (Pen sep = new Pen(Color.FromArgb(226, 232, 240), 1f))
+                    g.DrawLine(sep, sepX, 10, sepX, Height - 10);
+
+                g.DrawString("$" + flight.Price, FontPrice, dark, new Rectangle(priceX, 12, 66, 24), left);
+                g.DrawString("Економклас", FontTiny, gray, new Rectangle(priceX, 36, 66, 14), left);
+            }
+        }
+    }
+}

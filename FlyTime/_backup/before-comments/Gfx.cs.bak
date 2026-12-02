@@ -1,0 +1,389 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+
+namespace FlyTime
+{
+    /// <summary>
+    /// Допоміжне малювання для форм вибору місць і багажу:
+    /// заокруглені фігури, тіні, «скло», текст та прості векторні іконки.
+    /// </summary>
+    internal static class Gfx
+    {
+        public static readonly Color Navy = Color.FromArgb(20, 30, 110);
+        public static readonly Color Ink = Color.FromArgb(24, 34, 70);
+        public static readonly Color Gray = Color.FromArgb(100, 112, 135);
+        public static readonly Color Blue = Color.FromArgb(37, 99, 235);
+        public static readonly Color Green = Color.FromArgb(22, 163, 74);
+
+        private static readonly Dictionary<(float, FontStyle), Font> fonts = new Dictionary<(float, FontStyle), Font>();
+
+        /// <summary>Шрифт у пікселях макета (масштабується разом з усією формою).</summary>
+        public static Font F(float px, FontStyle style = FontStyle.Regular)
+        {
+            var key = (px, style);
+            if (!fonts.TryGetValue(key, out Font? f))
+            {
+                f = new Font("Segoe UI", px, style, GraphicsUnit.Pixel);
+                fonts[key] = f;
+            }
+            return f;
+        }
+
+        public static GraphicsPath Round(RectangleF r, float radius)
+        {
+            GraphicsPath path = new GraphicsPath();
+            float d = Math.Min(radius * 2f, Math.Min(r.Width, r.Height));
+            if (d <= 0.5f)
+            {
+                path.AddRectangle(r);
+                return path;
+            }
+            path.AddArc(r.X, r.Y, d, d, 180, 90);
+            path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        public static Color Lighten(Color c, float t)
+        {
+            return Color.FromArgb(c.A,
+                (int)(c.R + (255 - c.R) * t),
+                (int)(c.G + (255 - c.G) * t),
+                (int)(c.B + (255 - c.B) * t));
+        }
+
+        public static Color Darken(Color c, float t)
+        {
+            return Color.FromArgb(c.A, (int)(c.R * (1 - t)), (int)(c.G * (1 - t)), (int)(c.B * (1 - t)));
+        }
+
+        public static Color Mix(Color a, Color b, float t)
+        {
+            return Color.FromArgb(
+                (int)(a.A + (b.A - a.A) * t),
+                (int)(a.R + (b.R - a.R) * t),
+                (int)(a.G + (b.G - a.G) * t),
+                (int)(a.B + (b.B - a.B) * t));
+        }
+
+        public static Color Alpha(Color c, int a)
+        {
+            return Color.FromArgb(Math.Max(0, Math.Min(255, a)), c);
+        }
+
+        /// <summary>М'яка тінь під заокругленим прямокутником.</summary>
+        public static void Shadow(Graphics g, RectangleF r, float radius, int strength = 22)
+        {
+            int step = Math.Max(1, strength / 6);
+            for (int i = 7; i >= 1; i--)
+            {
+                RectangleF rr = r;
+                rr.Inflate(i * 1.6f, i * 1.6f);
+                rr.Offset(0, 5);
+                using (GraphicsPath p = Round(rr, radius + i * 1.6f))
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(step, 15, 35, 90)))
+                    g.FillPath(b, p);
+            }
+        }
+
+        public static void FillVertical(Graphics g, GraphicsPath path, RectangleF r, Color top, Color bottom)
+        {
+            if (r.Width <= 0 || r.Height <= 0) return;
+            RectangleF br = new RectangleF(r.X, r.Y - 1, r.Width, r.Height + 2);
+            using (LinearGradientBrush b = new LinearGradientBrush(br, top, bottom, LinearGradientMode.Vertical))
+                g.FillPath(b, path);
+        }
+
+        /// <summary>Напівпрозора «скляна» панель.</summary>
+        public static void Glass(Graphics g, RectangleF r, float radius, int alpha = 180)
+        {
+            Shadow(g, r, radius, 26);
+            using (GraphicsPath p = Round(r, radius))
+            {
+                FillVertical(g, p, r,
+                    Color.FromArgb(Math.Min(255, alpha + 45), 255, 255, 255),
+                    Color.FromArgb(alpha, 232, 240, 252));
+                using (Pen pen = new Pen(Color.FromArgb(235, 255, 255, 255), 1.6f))
+                    g.DrawPath(pen, p);
+            }
+        }
+
+        public static void Card(Graphics g, RectangleF r, float radius, Color fill, Color border, float borderWidth = 1.2f)
+        {
+            using (GraphicsPath p = Round(r, radius))
+            {
+                using (SolidBrush b = new SolidBrush(fill)) g.FillPath(b, p);
+                if (borderWidth > 0)
+                    using (Pen pen = new Pen(border, borderWidth)) g.DrawPath(pen, p);
+            }
+        }
+
+        public static void Text(Graphics g, string s, Font f, Color c, RectangleF r,
+            StringAlignment h = StringAlignment.Near, StringAlignment v = StringAlignment.Center, bool wrap = false)
+        {
+            using (StringFormat sf = new StringFormat())
+            using (SolidBrush b = new SolidBrush(c))
+            {
+                sf.Alignment = h;
+                sf.LineAlignment = v;
+                sf.Trimming = StringTrimming.EllipsisCharacter;
+                if (!wrap) sf.FormatFlags |= StringFormatFlags.NoWrap;
+                g.DrawString(s, f, b, r, sf);
+            }
+        }
+
+        public static float Measure(Graphics g, string s, Font f)
+        {
+            return g.MeasureString(s, f, PointF.Empty, StringFormat.GenericTypographic).Width;
+        }
+
+        public static Color AirlineColor(string name)
+        {
+            string n = (name ?? "").ToLowerInvariant();
+            if (n.Contains("emirates")) return Color.FromArgb(200, 16, 46);
+            if (n.Contains("qatar")) return Color.FromArgb(92, 6, 56);
+            if (n.Contains("turkish")) return Color.FromArgb(200, 16, 46);
+            if (n.Contains("lufthansa")) return Color.FromArgb(5, 22, 89);
+            return Color.FromArgb(35, 76, 144);
+        }
+
+        // ---------------------------------------------------------------- іконки
+
+        public static void Crown(Graphics g, RectangleF r, Color c)
+        {
+            float x = r.X, y = r.Y, w = r.Width, h = r.Height;
+            PointF[] pts =
+            {
+                new PointF(x + w * 0.04f, y + h * 0.28f),
+                new PointF(x + w * 0.30f, y + h * 0.56f),
+                new PointF(x + w * 0.50f, y + h * 0.10f),
+                new PointF(x + w * 0.70f, y + h * 0.56f),
+                new PointF(x + w * 0.96f, y + h * 0.28f),
+                new PointF(x + w * 0.86f, y + h * 0.80f),
+                new PointF(x + w * 0.14f, y + h * 0.80f),
+            };
+            using (SolidBrush b = new SolidBrush(c))
+            {
+                g.FillPolygon(b, pts);
+                using (GraphicsPath bar = Round(new RectangleF(x + w * 0.14f, y + h * 0.85f, w * 0.72f, h * 0.14f), h * 0.05f))
+                    g.FillPath(b, bar);
+                float d = w * 0.13f;
+                g.FillEllipse(b, x + w * 0.04f - d / 2, y + h * 0.28f - d / 2, d, d);
+                g.FillEllipse(b, x + w * 0.50f - d / 2, y + h * 0.10f - d / 2, d, d);
+                g.FillEllipse(b, x + w * 0.96f - d / 2, y + h * 0.28f - d / 2, d, d);
+            }
+        }
+
+        public static void Diamond(Graphics g, RectangleF r, Color c)
+        {
+            float x = r.X, y = r.Y, w = r.Width, h = r.Height;
+            PointF[] pts =
+            {
+                new PointF(x + w * 0.22f, y + h * 0.10f),
+                new PointF(x + w * 0.78f, y + h * 0.10f),
+                new PointF(x + w, y + h * 0.40f),
+                new PointF(x + w * 0.5f, y + h * 0.96f),
+                new PointF(x, y + h * 0.40f),
+            };
+            using (LinearGradientBrush b = new LinearGradientBrush(new RectangleF(x, y, w, h + 1), Lighten(c, 0.35f), c, 90f))
+                g.FillPolygon(b, pts);
+            using (Pen p = new Pen(Darken(c, 0.25f), Math.Max(1f, w * 0.05f)))
+            {
+                p.LineJoin = LineJoin.Round;
+                g.DrawPolygon(p, pts);
+                g.DrawLine(p, x, y + h * 0.40f, x + w, y + h * 0.40f);
+                g.DrawLine(p, x + w * 0.36f, y + h * 0.40f, x + w * 0.5f, y + h * 0.96f);
+                g.DrawLine(p, x + w * 0.64f, y + h * 0.40f, x + w * 0.5f, y + h * 0.96f);
+                g.DrawLine(p, x + w * 0.36f, y + h * 0.40f, x + w * 0.5f, y + h * 0.10f);
+                g.DrawLine(p, x + w * 0.64f, y + h * 0.40f, x + w * 0.5f, y + h * 0.10f);
+            }
+        }
+
+        /// <summary>Крісло збоку (як іконка «місце»).</summary>
+        public static void SeatIcon(Graphics g, RectangleF r, Color c)
+        {
+            float x = r.X, y = r.Y, w = r.Width, h = r.Height;
+            using (Pen p = new Pen(c, w * 0.20f))
+            {
+                p.StartCap = LineCap.Round;
+                p.EndCap = LineCap.Round;
+                p.LineJoin = LineJoin.Round;
+                g.DrawLines(p, new[]
+                {
+                    new PointF(x + w * 0.18f, y + h * 0.12f),
+                    new PointF(x + w * 0.30f, y + h * 0.66f),
+                    new PointF(x + w * 0.84f, y + h * 0.66f),
+                });
+            }
+            using (Pen p = new Pen(c, w * 0.10f))
+            {
+                p.StartCap = LineCap.Round;
+                p.EndCap = LineCap.Round;
+                g.DrawLine(p, x + w * 0.52f, y + h * 0.72f, x + w * 0.52f, y + h * 0.92f);
+                g.DrawLine(p, x + w * 0.34f, y + h * 0.94f, x + w * 0.74f, y + h * 0.94f);
+            }
+        }
+
+        /// <summary>Літак (вид зверху) з поворотом у градусах.</summary>
+        public static void PlaneIcon(Graphics g, RectangleF r, Color c, float angle = 0)
+        {
+            float[,] top =
+            {
+                { 1.00f, 0.50f }, { 0.92f, 0.43f }, { 0.62f, 0.43f }, { 0.40f, 0.03f }, { 0.29f, 0.03f },
+                { 0.44f, 0.43f }, { 0.18f, 0.43f }, { 0.08f, 0.22f }, { 0.01f, 0.22f }, { 0.06f, 0.50f },
+            };
+            List<PointF> pts = new List<PointF>();
+            for (int i = 0; i < top.GetLength(0); i++)
+                pts.Add(new PointF(top[i, 0], top[i, 1]));
+            for (int i = top.GetLength(0) - 2; i >= 1; i--)
+                pts.Add(new PointF(top[i, 0], 1f - top[i, 1]));
+
+            GraphicsState st = g.Save();
+            g.TranslateTransform(r.X + r.Width / 2, r.Y + r.Height / 2);
+            g.RotateTransform(angle);
+            float s = Math.Min(r.Width, r.Height);
+            PointF[] arr = pts.ConvertAll(p => new PointF((p.X - 0.5f) * s, (p.Y - 0.5f) * s)).ToArray();
+            using (SolidBrush b = new SolidBrush(c)) g.FillPolygon(b, arr);
+            g.Restore(st);
+        }
+
+        public static void Calendar(Graphics g, RectangleF r, Color c)
+        {
+            float x = r.X, y = r.Y, w = r.Width, h = r.Height;
+            using (Pen p = new Pen(c, w * 0.10f))
+            {
+                p.StartCap = LineCap.Round;
+                p.EndCap = LineCap.Round;
+                using (GraphicsPath body = Round(new RectangleF(x + w * 0.05f, y + h * 0.14f, w * 0.9f, h * 0.82f), w * 0.16f))
+                    g.DrawPath(p, body);
+                g.DrawLine(p, x + w * 0.05f, y + h * 0.40f, x + w * 0.95f, y + h * 0.40f);
+                g.DrawLine(p, x + w * 0.30f, y + h * 0.04f, x + w * 0.30f, y + h * 0.24f);
+                g.DrawLine(p, x + w * 0.70f, y + h * 0.04f, x + w * 0.70f, y + h * 0.24f);
+            }
+            using (SolidBrush b = new SolidBrush(c))
+            {
+                float d = w * 0.11f;
+                for (int i = 0; i < 3; i++)
+                    for (int j = 0; j < 2; j++)
+                        g.FillEllipse(b, x + w * (0.27f + i * 0.23f) - d / 2, y + h * (0.58f + j * 0.2f) - d / 2, d, d);
+            }
+        }
+
+        public static void ArrowLeft(Graphics g, RectangleF r, Color c)
+        {
+            float cy = r.Y + r.Height / 2;
+            using (Pen p = new Pen(c, r.Width * 0.12f))
+            {
+                p.StartCap = LineCap.Round;
+                p.EndCap = LineCap.Round;
+                p.LineJoin = LineJoin.Round;
+                g.DrawLine(p, r.X + r.Width * 0.12f, cy, r.Right - r.Width * 0.12f, cy);
+                g.DrawLines(p, new[]
+                {
+                    new PointF(r.X + r.Width * 0.45f, cy - r.Height * 0.32f),
+                    new PointF(r.X + r.Width * 0.12f, cy),
+                    new PointF(r.X + r.Width * 0.45f, cy + r.Height * 0.32f),
+                });
+            }
+        }
+
+        public static void Check(Graphics g, RectangleF r, Color c, float width)
+        {
+            using (Pen p = new Pen(c, width))
+            {
+                p.StartCap = LineCap.Round;
+                p.EndCap = LineCap.Round;
+                p.LineJoin = LineJoin.Round;
+                g.DrawLines(p, new[]
+                {
+                    new PointF(r.X + r.Width * 0.18f, r.Y + r.Height * 0.52f),
+                    new PointF(r.X + r.Width * 0.42f, r.Y + r.Height * 0.74f),
+                    new PointF(r.X + r.Width * 0.82f, r.Y + r.Height * 0.28f),
+                });
+            }
+        }
+
+        public static void Cross(Graphics g, RectangleF r, Color c, float width)
+        {
+            using (Pen p = new Pen(c, width))
+            {
+                p.StartCap = LineCap.Round;
+                p.EndCap = LineCap.Round;
+                g.DrawLine(p, r.X, r.Y, r.Right, r.Bottom);
+                g.DrawLine(p, r.Right, r.Y, r.X, r.Bottom);
+            }
+        }
+
+        /// <summary>Круглий значок з галочкою.</summary>
+        public static void CheckBadge(Graphics g, RectangleF r, Color fill)
+        {
+            using (SolidBrush b = new SolidBrush(fill)) g.FillEllipse(b, r);
+            RectangleF inner = r;
+            inner.Inflate(-r.Width * 0.2f, -r.Height * 0.2f);
+            Check(g, inner, Color.White, r.Width * 0.12f);
+        }
+
+        /// <summary>Валіза на коліщатах.</summary>
+        public static void Suitcase(Graphics g, RectangleF r, Color c)
+        {
+            float x = r.X, y = r.Y, w = r.Width, h = r.Height;
+            using (Pen handle = new Pen(Darken(c, 0.25f), w * 0.08f))
+            using (GraphicsPath hp = Round(new RectangleF(x + w * 0.32f, y + h * 0.02f, w * 0.36f, h * 0.2f), w * 0.08f))
+                g.DrawPath(handle, hp);
+
+            RectangleF body = new RectangleF(x, y + h * 0.15f, w, h * 0.76f);
+            using (GraphicsPath bp = Round(body, w * 0.16f))
+            {
+                FillVertical(g, bp, body, Lighten(c, 0.2f), c);
+                using (Pen edge = new Pen(Darken(c, 0.2f), Math.Max(1f, w * 0.03f))) g.DrawPath(edge, bp);
+            }
+            using (Pen stripe = new Pen(Color.FromArgb(110, 255, 255, 255), Math.Max(1f, w * 0.07f)))
+            {
+                g.DrawLine(stripe, x + w * 0.32f, y + h * 0.24f, x + w * 0.32f, y + h * 0.82f);
+                g.DrawLine(stripe, x + w * 0.68f, y + h * 0.24f, x + w * 0.68f, y + h * 0.82f);
+            }
+            using (SolidBrush wheel = new SolidBrush(Darken(c, 0.45f)))
+            {
+                float d = w * 0.15f;
+                g.FillEllipse(wheel, x + w * 0.2f - d / 2, y + h * 0.92f - d / 2, d, d);
+                g.FillEllipse(wheel, x + w * 0.8f - d / 2, y + h * 0.92f - d / 2, d, d);
+            }
+        }
+
+        /// <summary>Рюкзак / особиста річ.</summary>
+        public static void Backpack(Graphics g, RectangleF r, Color c)
+        {
+            float x = r.X, y = r.Y, w = r.Width, h = r.Height;
+            using (Pen strap = new Pen(Darken(c, 0.25f), w * 0.08f))
+                g.DrawArc(strap, x + w * 0.3f, y, w * 0.4f, h * 0.3f, 180, 180);
+            RectangleF body = new RectangleF(x + w * 0.05f, y + h * 0.12f, w * 0.9f, h * 0.86f);
+            using (GraphicsPath bp = Round(body, w * 0.3f))
+            {
+                FillVertical(g, bp, body, Lighten(c, 0.2f), c);
+                using (Pen edge = new Pen(Darken(c, 0.2f), Math.Max(1f, w * 0.03f))) g.DrawPath(edge, bp);
+            }
+            RectangleF pocket = new RectangleF(x + w * 0.22f, y + h * 0.56f, w * 0.56f, h * 0.3f);
+            using (GraphicsPath pp = Round(pocket, w * 0.1f))
+            using (SolidBrush b = new SolidBrush(Darken(c, 0.15f)))
+                g.FillPath(b, pp);
+        }
+
+        /// <summary>Перемикач (toggle).</summary>
+        public static void Toggle(Graphics g, RectangleF r, bool on, Color onColor)
+        {
+            using (GraphicsPath p = Round(r, r.Height / 2))
+            using (SolidBrush b = new SolidBrush(on ? onColor : Color.FromArgb(203, 213, 225)))
+                g.FillPath(b, p);
+            float d = r.Height - 6;
+            float kx = on ? r.Right - d - 3 : r.X + 3;
+            using (SolidBrush shadow = new SolidBrush(Color.FromArgb(40, 0, 0, 0)))
+                g.FillEllipse(shadow, kx, r.Y + 4, d, d);
+            using (SolidBrush knob = new SolidBrush(Color.White))
+                g.FillEllipse(knob, kx, r.Y + 3, d, d);
+        }
+    }
+}
