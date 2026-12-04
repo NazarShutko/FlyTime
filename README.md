@@ -76,7 +76,6 @@ NuGet-пакети: `Guna.UI2.WinForms` 2.0.4.8, `MySqlBackup.NET` 2.7.1.
 
 Рядок підключення до бази задано константою `ConnectionString` у `FormSelectAirport.cs`:
 `server=localhost;port=3306;username=root;password=;database=flytime_db`.
-Якщо у вас інші налаштування MySQL, змініть її.
 
 ## Використання
 
