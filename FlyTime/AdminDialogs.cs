@@ -103,6 +103,8 @@ namespace FlyTime
         private readonly NumericUpDown numPrice = new NumericUpDown { Minimum = 1, Maximum = 20000, Increment = 5 };
         private readonly CheckBox chkCancelled = new CheckBox { Text = "Рейс скасовано (не показувати в пошуку)", AutoSize = true };
 
+        private readonly DateTime? originalDeparture;   // дата вильоту до редагування (null = новий рейс)
+
         public AdminFlight Result { get; }
 
         private static ComboBox CityBox()
@@ -117,6 +119,7 @@ namespace FlyTime
             float k = DeviceDpi / 96f;
             int S(float v) => (int)(v * k);
 
+            originalDeparture = source != null && !isNew ? source.Departure : null;
             Result = source == null ? new AdminFlight() : new AdminFlight
             {
                 Id = source.Id, FromCity = source.FromCity, ToCity = source.ToCity, Airline = source.Airline, Code = source.Code,
@@ -189,9 +192,15 @@ namespace FlyTime
         private void Save()
         {
             string from = cbFrom.Text.Trim(), to = cbTo.Text.Trim(), code = txtCode.Text.Trim();
+            DateTime departure = new DateTime(dtp.Value.Year, dtp.Value.Month, dtp.Value.Day, dtp.Value.Hour, dtp.Value.Minute, 0);
             string? err = from.Length == 0 || to.Length == 0 ? "Вкажіть міста «Звідки» і «Куди»"
                 : from.Equals(to, StringComparison.OrdinalIgnoreCase) ? "Міста вильоту і прильоту мають відрізнятися"
-                : code.Length == 0 ? "Вкажіть номер рейсу" : null;
+                : !Search.Cities.ContainsKey(from) || !Search.Cities.ContainsKey(to) ? "Оберіть міста зі списку"
+                : code.Length == 0 ? "Вкажіть номер рейсу"
+                : departure < DateTime.Now && departure != originalDeparture ? "Дата вильоту не може бути в минулому"
+                : FlightStore.Load().Any(f => f.Id != Result.Id && !f.Cancelled && f.Departure.Date == departure.Date &&
+                                              f.Code.Equals(code, StringComparison.OrdinalIgnoreCase)) ? "Рейс з таким номером на цю дату вже існує"
+                : null;
             if (err != null)
             {
                 MessageBox.Show(this, err, "FlyTime", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -202,7 +211,7 @@ namespace FlyTime
             Result.ToCity = to;
             Result.Airline = cbAirline.Text;
             Result.Code = code;
-            Result.Departure = new DateTime(dtp.Value.Year, dtp.Value.Month, dtp.Value.Day, dtp.Value.Hour, dtp.Value.Minute, 0);
+            Result.Departure = departure;
             Result.DurationMinutes = (int)numDur.Value;
             Result.Stops = (int)numStops.Value;
             Result.Price = (int)numPrice.Value;

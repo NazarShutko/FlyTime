@@ -36,18 +36,7 @@ namespace FlyTime
         private static string FilePath =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FlyTime", "flights.json");
 
-        public static List<AdminFlight> Load()
-        {
-            try
-            {
-                if (!File.Exists(FilePath)) return new List<AdminFlight>();
-                return JsonSerializer.Deserialize<List<AdminFlight>>(File.ReadAllText(FilePath), Options) ?? new List<AdminFlight>();
-            }
-            catch
-            {
-                return new List<AdminFlight>();
-            }
-        }
+        public static List<AdminFlight> Load() => SafeJson.LoadList<AdminFlight>(FilePath, Options);
 
         public static void Save(List<AdminFlight> list)
         {
@@ -127,24 +116,45 @@ namespace FlyTime
                   .Select(f => f.ToFlight());
     }
 
-    // Пароль адміністратора: %AppData%\FlyTime\admin.txt («сіль:хеш»). За замовчуванням = admin.
+    // Пароль адміністратора: %AppData%\FlyTime\admin.txt («v2:сіль:хеш», PBKDF2). Старий формат «сіль:хеш» (SHA-256)
+    // ще читається і при першому вході замінюється. Поки файлу немає, діє пароль за замовчуванням (admin),
+    // але програма вимагає його змінити (див. Program.cs).
     public static class AdminAuth
     {
         public const string DefaultPassword = "admin";
+        private const string Version = "v2";
+        private const int Iterations = 100_000;
 
         private static string FilePath =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FlyTime", "admin.txt");
 
-        private static string Hash(string salt, string password) =>
+        // true, поки пароль не змінено.
+        public static bool IsDefault => !File.Exists(FilePath);
+
+        private static string HashLegacy(string salt, string password) =>
             Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(salt + ":" + password)));
+
+        private static string Hash(string salt, string password) =>
+            Convert.ToBase64String(Rfc2898DeriveBytes.Pbkdf2(
+                Encoding.UTF8.GetBytes(password), Convert.FromBase64String(salt), Iterations, HashAlgorithmName.SHA256, 32));
+
+        private static bool Same(string a, string b) =>
+            CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(a), Encoding.UTF8.GetBytes(b));
 
         public static bool Check(string password)
         {
             try
             {
+                password ??= "";
                 if (!File.Exists(FilePath)) return password == DefaultPassword;
                 string[] parts = File.ReadAllText(FilePath).Trim().Split(':');
-                return parts.Length == 2 && Hash(parts[0], password ?? "") == parts[1];
+                if (parts.Length == 3 && parts[0] == Version) return Same(Hash(parts[1], password), parts[2]);
+                if (parts.Length == 2 && Same(HashLegacy(parts[0], password), parts[1]))
+                {
+                    Write(password);   // оновлення старого хеша до PBKDF2
+                    return true;
+                }
+                return false;
             }
             catch
             {
@@ -154,11 +164,17 @@ namespace FlyTime
 
         public static string? SetPassword(string password)
         {
-            if ((password ?? "").Length < 4) return "Пароль має містити щонайменше 4 символи";
-            string salt = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16)).Replace(":", "");
-            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            File.WriteAllText(FilePath, salt + ":" + Hash(salt, password!));
+            if ((password ?? "").Length < 6) return "Пароль має містити щонайменше 6 символів";
+            if (password == DefaultPassword) return "Пароль не повинен збігатися з паролем за замовчуванням";
+            Write(password!);
             return null;
+        }
+
+        private static void Write(string password)
+        {
+            string salt = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
+            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+            File.WriteAllText(FilePath, Version + ":" + salt + ":" + Hash(salt, password));
         }
     }
 

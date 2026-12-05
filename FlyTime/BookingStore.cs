@@ -12,6 +12,7 @@ namespace FlyTime
     public sealed class BookingRecord
     {
         public string Code { get; set; } = "";
+        public string OwnerEmail { get; set; } = "";   // власник бронювання (порожньо = гість)
         public DateTime CreatedAt { get; set; }
         public string FromText { get; set; } = "";
         public string ToText { get; set; } = "";
@@ -97,20 +98,15 @@ namespace FlyTime
         private static string FilePath =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FlyTime", "bookings.json");
 
-        // Усі покупки, нові першими.
-        public static List<BookingRecord> Load()
+        // Усі покупки всіх користувачів, нові першими (для адміністратора).
+        public static List<BookingRecord> Load() =>
+            SafeJson.LoadList<BookingRecord>(FilePath, Options).OrderByDescending(b => b.CreatedAt).ToList();
+
+        // Покупки поточного користувача (гість бачить лише гостьові).
+        public static List<BookingRecord> LoadMine()
         {
-            try
-            {
-                if (!File.Exists(FilePath)) return new List<BookingRecord>();
-                List<BookingRecord>? list = JsonSerializer.Deserialize<List<BookingRecord>>(File.ReadAllText(FilePath), Options);
-                return (list ?? new List<BookingRecord>()).OrderByDescending(b => b.CreatedAt).ToList();
-            }
-            catch
-            {
-                // пошкоджений файл не повинен ламати програму
-                return new List<BookingRecord>();
-            }
+            string me = UserStore.Current?.Email ?? "";
+            return Load().Where(b => b.OwnerEmail.Equals(me, StringComparison.OrdinalIgnoreCase)).ToList();
         }
 
         private static void Save(List<BookingRecord> list)
@@ -141,6 +137,7 @@ namespace FlyTime
             return new BookingRecord
             {
                 Code = code,
+                OwnerEmail = UserStore.Current?.Email ?? "",
                 CreatedAt = DateTime.Now,
                 FromText = info.FromText,
                 ToText = info.ToText,

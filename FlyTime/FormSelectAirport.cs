@@ -12,7 +12,28 @@ namespace FlyTime
     // Аеропорти беруться з MySQL (XAMPP, база flytime_db). Розмітка = у FormSelectAirport.Designer.cs.
     public partial class FormSelectAirport : Form
     {
-        private const string ConnectionString = "server=localhost;port=3306;username=root;password=;database=flytime_db;charset=utf8mb4;Connection Timeout=3;";
+        private const string DefaultConnectionString = "server=localhost;port=3306;username=root;password=;database=flytime_db;charset=utf8mb4;Connection Timeout=3;";
+
+        // Рядок підключення береться з %AppData%\FlyTime\db.txt (якщо файл є), інакше стандартний для XAMPP.
+        private static string ConnectionString
+        {
+            get
+            {
+                try
+                {
+                    string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FlyTime", "db.txt");
+                    if (File.Exists(path))
+                    {
+                        string text = File.ReadAllText(path).Trim();
+                        if (text.Length > 0) return text;
+                    }
+                }
+                catch (IOException)
+                {
+                }
+                return DefaultConnectionString;
+            }
+        }
         private static readonly Color BorderColor = Color.FromArgb(200, 214, 236);
 
         // Кнопка регіону → назва регіону в базі.
@@ -57,7 +78,16 @@ namespace FlyTime
             FlyUi.RoundCorners(this, 30);
             if (!string.IsNullOrEmpty(MenuTitle)) label1.Text = MenuTitle;
 
-            LoadAirportsFromDatabase();
+            // якщо база недоступна, користувачу пропонують повторити спробу (після запуску MySQL)
+            DialogResult retry = DialogResult.Cancel;
+            do
+            {
+                string? error = LoadAirportsFromDatabase();
+                if (error == null) break;
+                retry = MessageBox.Show("Помилка підключення до БД: " + error + Environment.NewLine + Environment.NewLine +
+                                        "Перевірте, що MySQL запущено в XAMPP, і повторіть спробу.",
+                                        "Помилка XAMPP", MessageBoxButtons.RetryCancel, MessageBoxIcon.Error);
+            } while (retry == DialogResult.Retry);
             SelectRegion(gradientButton1);
             textBox1.Focus();
         }
@@ -69,7 +99,8 @@ namespace FlyTime
             FlyUi.DrawBorder(e.Graphics, this, 30, BorderColor);
         }
 
-        private void LoadAirportsFromDatabase()
+        // Повертає null, якщо все гаразд, або текст помилки підключення.
+        private string? LoadAirportsFromDatabase()
         {
             flowLayoutPanel2.Controls.Clear();
             try
@@ -100,10 +131,11 @@ namespace FlyTime
                     }
                 }
                 FitRows();
+                return null;
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Помилка підключення до БД: {ex.Message}", "Помилка XAMPP", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return ex.Message;
             }
         }
 

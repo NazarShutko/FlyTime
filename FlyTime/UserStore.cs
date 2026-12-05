@@ -2,13 +2,14 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net.Mail;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
 namespace FlyTime
 {
-    // Акаунт користувача. Пароль зберігається лише як хеш SHA-256 із сіллю
+    // Акаунт користувача. Пароль зберігається лише як хеш із сіллю (PBKDF2, префікс «v2:»; старі акаунти мають SHA-256)
     public sealed class UserAccount
     {
         public string Name { get; set; } = "";
@@ -57,18 +58,7 @@ namespace FlyTime
         private static UserAccount? Find(List<UserAccount> users, string email) =>
             users.FirstOrDefault(u => u.Email.Equals(email, StringComparison.OrdinalIgnoreCase));
 
-        private static List<UserAccount> Load()
-        {
-            try
-            {
-                if (!File.Exists(UsersPath)) return new List<UserAccount>();
-                return JsonSerializer.Deserialize<List<UserAccount>>(File.ReadAllText(UsersPath), Options) ?? new List<UserAccount>();
-            }
-            catch
-            {
-                return new List<UserAccount>();
-            }
-        }
+        private static List<UserAccount> Load() => SafeJson.LoadList<UserAccount>(UsersPath, Options);
 
         private static void Save(List<UserAccount> users)
         {
@@ -76,8 +66,46 @@ namespace FlyTime
             File.WriteAllText(UsersPath, JsonSerializer.Serialize(users, Options));
         }
 
-        private static string Hash(string salt, string password) =>
+        private const string HashPrefix = "v2:";
+        private const int Iterations = 100_000;
+
+        // Старий формат (SHA-256), лишається лише для входу в уже створені акаунти.
+        private static string HashLegacy(string salt, string password) =>
             Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(salt + ":" + password)));
+
+        // Поточний формат: PBKDF2 (100 000 ітерацій, SHA-256).
+        private static string Hash(string salt, string password) =>
+            HashPrefix + Convert.ToBase64String(Rfc2898DeriveBytes.Pbkdf2(
+                Encoding.UTF8.GetBytes(password), Convert.FromBase64String(salt), Iterations, HashAlgorithmName.SHA256, 32));
+
+        private static bool Same(string a, string b) =>
+            CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(a), Encoding.UTF8.GetBytes(b));
+
+        private static bool Verify(UserAccount user, string password) =>
+            user.PasswordHash.StartsWith(HashPrefix, StringComparison.Ordinal)
+                ? Same(user.PasswordHash, Hash(user.Salt, password))
+                : Same(user.PasswordHash, HashLegacy(user.Salt, password));
+
+        // Перевірка адреси стандартним розбором: відхиляє «a@.b.», «@@..x» тощо.
+        public static bool IsValidEmail(string? email)
+        {
+            if (string.IsNullOrWhiteSpace(email) || email.Length > 254) return false;
+            try
+            {
+                MailAddress addr = new MailAddress(email);
+                string host = addr.Host;
+                return addr.Address == email && host.Contains('.') &&
+                       !host.StartsWith('.') && !host.EndsWith('.') && !host.Contains("..");
+            }
+            catch (FormatException)
+            {
+                return false;
+            }
+        }
+
+        // Ім'я: лише літери, пробіл, дефіс і апостроф.
+        public static bool IsValidName(string name) =>
+            name.All(c => char.IsLetter(c) || c == ' ' || c == '-' || c == '\'' || c == '’');
 
         private static void StartSession(UserAccount user)
         {
@@ -128,7 +156,8 @@ namespace FlyTime
             name = (name ?? "").Trim();
             email = (email ?? "").Trim();
             if (name.Length < 2) return "Введіть ім'я (щонайменше 2 літери)";
-            if (!email.Contains('@') || !email.Contains('.') || email.Length < 5) return "Введіть коректний email";
+            if (!IsValidName(name)) return "Ім'я має містити лише літери";
+            if (!IsValidEmail(email)) return "Введіть коректний email";
             string? normalizedPhone = NormalizePhone(phone);
             if (normalizedPhone == null) return "Невірний номер телефону. Приклад: +380 67 123 45 67";
             if ((password ?? "").Length < 6) return "Пароль має містити щонайменше 6 символів";
@@ -155,10 +184,16 @@ namespace FlyTime
         // Вхід.
         public static string? Login(string email, string password)
         {
-            UserAccount? user = Find(Load(), (email ?? "").Trim());
+            List<UserAccount> users = Load();
+            UserAccount? user = Find(users, (email ?? "").Trim());
             if (user == null) return "Акаунт не знайдено, зареєструйтесь";
             if (user.Blocked) return "Акаунт заблоковано адміністратором";
-            if (user.PasswordHash != Hash(user.Salt, password ?? "")) return "Невірний пароль";
+            if (!Verify(user, password ?? "")) return "Невірний пароль";
+            if (!user.PasswordHash.StartsWith(HashPrefix, StringComparison.Ordinal))
+            {
+                user.PasswordHash = Hash(user.Salt, password ?? "");   // оновлення старого хеша до PBKDF2
+                Save(users);
+            }
             StartSession(user);
             return null;
         }

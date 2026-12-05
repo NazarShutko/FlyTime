@@ -2,6 +2,11 @@ namespace FlyTime
 {
     internal static class Program
     {
+        private const int MaxAttempts = 3;                               // скільки помилок дозволено поспіль
+        private static readonly TimeSpan LockTime = TimeSpan.FromSeconds(30);
+        private static int failedAttempts;
+        private static DateTime lockedUntil = DateTime.MinValue;
+
         // Точка входу в програму.
         [STAThread]
         static void Main()
@@ -21,13 +26,66 @@ namespace FlyTime
                 string? choice = Console.ReadLine();
                 if (choice == "0") return;
                 if (choice == "1") Application.Run(new Form1());          // після закриття = знову меню
-                if (choice == "2")
+                if (choice == "2" && AdminLogin()) Application.Run(new AdminForm());
+            }
+        }
+
+        // Вхід адміністратора: після трьох помилок поспіль вхід блокується на 30 секунд.
+        private static bool AdminLogin()
+        {
+            if (DateTime.Now < lockedUntil)
+            {
+                int left = (int)Math.Ceiling((lockedUntil - DateTime.Now).TotalSeconds);
+                Console.WriteLine("Забагато невдалих спроб. Повторіть через " + left + " с. Натисніть будь-яку клавішу...");
+                Console.ReadKey(true);
+                return false;
+            }
+
+            Console.Write("Пароль адміністратора: ");
+            if (!AdminAuth.Check(ReadPassword()))
+            {
+                failedAttempts++;
+                if (failedAttempts >= MaxAttempts)
                 {
-                    Console.Write("Пароль адміністратора: ");
-                    if (AdminAuth.Check(ReadPassword())) { Application.Run(new AdminForm()); continue; }
-                    Console.WriteLine("Невірний пароль. Натисніть будь-яку клавішу...");
-                    Console.ReadKey(true);
+                    failedAttempts = 0;
+                    lockedUntil = DateTime.Now + LockTime;
+                    Console.WriteLine("Невірний пароль. Вхід заблоковано на " + LockTime.TotalSeconds + " с. Натисніть будь-яку клавішу...");
                 }
+                else
+                {
+                    Console.WriteLine("Невірний пароль (спроба " + failedAttempts + " з " + MaxAttempts + "). Натисніть будь-яку клавішу...");
+                }
+                Console.ReadKey(true);
+                return false;
+            }
+
+            failedAttempts = 0;
+            if (AdminAuth.IsDefault) ForcePasswordChange();
+            return true;
+        }
+
+        // Пароль за замовчуванням (admin) не можна залишити: його потрібно змінити під час першого входу.
+        private static void ForcePasswordChange()
+        {
+            Console.WriteLine("Використовується пароль за замовчуванням. Встановіть новий пароль (щонайменше 6 символів).");
+            while (true)
+            {
+                Console.Write("Новий пароль: ");
+                string first = ReadPassword();
+                Console.Write("Повторіть пароль: ");
+                string second = ReadPassword();
+                if (first != second)
+                {
+                    Console.WriteLine("Паролі не збігаються.");
+                    continue;
+                }
+                string? error = AdminAuth.SetPassword(first);
+                if (error == null)
+                {
+                    Console.WriteLine("Пароль змінено.");
+                    return;
+                }
+                Console.WriteLine(error);
             }
         }
 

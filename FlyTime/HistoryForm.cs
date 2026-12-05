@@ -68,7 +68,7 @@ namespace FlyTime
 
         private void Reload()
         {
-            all = BookingStore.Load();
+            all = BookingStore.LoadMine();
 
             int active = all.Count(b => IsActive(b.Status));
             int spent = all.Where(b => b.Status != BookingStatus.Cancelled).Sum(b => b.Total);

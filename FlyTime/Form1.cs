@@ -272,7 +272,7 @@ namespace FlyTime
 
         private void RefreshHistory()
         {
-            List<BookingRecord> list = BookingStore.Load();
+            List<BookingRecord> list = BookingStore.LoadMine();
 
             panel3.SuspendLayout();
             foreach (BookingHistoryItem old in panel3.Controls.OfType<BookingHistoryItem>().ToList())
@@ -382,7 +382,7 @@ namespace FlyTime
         // Сповіщення з історії: реєстрація відкрита, рейс у польоті, виліт найближчими днями.
         private IEnumerable<(string Text, string Code)> BuildNotifications()
         {
-            foreach (BookingRecord b in BookingStore.Load())
+            foreach (BookingRecord b in BookingStore.LoadMine())
             {
                 string route = b.ShortCity(b.FromText) + " → " + b.ShortCity(b.ToText);
                 int days = (b.Departure.Date - DateTime.Today).Days;

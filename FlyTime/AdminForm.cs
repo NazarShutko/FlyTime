@@ -192,6 +192,8 @@ namespace FlyTime
             finally
             {
                 grid.ResumeLayout();
+                grid.ClearSelection();       // після заповнення жоден рядок не обраний
+                grid.CurrentCell = null;
                 Cursor = Cursors.Default;
             }
         }
@@ -252,7 +254,7 @@ namespace FlyTime
 
         private T? Selected<T>() where T : class
         {
-            if (grid.CurrentRow?.Tag is T t) return t;
+            if (grid.SelectedRows.Count > 0 && grid.SelectedRows[0].Tag is T t) return t;
             MessageBox.Show(this, "Спочатку оберіть рядок у таблиці.", "FlyTime", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return null;
         }
@@ -405,7 +407,7 @@ namespace FlyTime
         // Що зараз виділено: (номер рейсу, виліт) = ключ для статусу.
         private (string Code, DateTime Departure)? SelectedFlightKey()
         {
-            object? tag = grid.CurrentRow?.Tag;
+            object? tag = grid.SelectedRows.Count > 0 ? grid.SelectedRows[0].Tag : null;
             if (tag is ScheduleItem si) return (si.F.Code, si.F.DepartureTime);
             if (tag is AdminFlight af) return (af.Code, af.Departure);
             if (tag is BookingRecord br) return (br.FlightCode, br.Departure);
@@ -424,10 +426,10 @@ namespace FlyTime
             var key = SelectedFlightKey();
             if (key == null) return;
             if (st == FlightState.Cancelled && !Confirm("Скасувати рейс " + key.Value.Code + "? Він зникне з пошуку, а бронювання на нього стануть «Скасовано».")) return;
-            int row = grid.CurrentRow?.Index ?? 0;
+            int row = grid.SelectedRows.Count > 0 ? grid.SelectedRows[0].Index : 0;
             FlightStatusStore.Set(key.Value.Code, key.Value.Departure, st);
             FillGrid();
-            if (row < grid.Rows.Count) grid.CurrentCell = grid.Rows[row].Cells[0];
+            if (row < grid.Rows.Count) grid.Rows[row].Selected = true;
         }
 
         private void Schedule_FilterChanged(object? sender, EventArgs e)
